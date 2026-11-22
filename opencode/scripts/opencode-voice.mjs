@@ -64,15 +64,21 @@ function pythonCommand() {
 }
 
 let fasterWhisperInstalled
+let fasterWhisperFailure = ""
 function fasterWhisperReady() {
   if (fasterWhisperInstalled !== undefined) return fasterWhisperInstalled
   const python = pythonCommand()
   const result = spawnSync(python.executable, [...python.args, "-c", "import faster_whisper"], {
     encoding: "utf8",
     windowsHide: true,
-    timeout: 20000,
+    timeout: 60000,
   })
   fasterWhisperInstalled = result.status === 0
+  if (!fasterWhisperInstalled) {
+    let reason = result.error?.message || (result.signal ? `terminado por ${result.signal} (¿timeout?)` : "")
+    try { reason = JSON.parse(result.stdout.trim().split(/\r?\n/).pop() ?? "").error || reason } catch {}
+    fasterWhisperFailure = reason || String(result.stderr ?? "").trim().split(/\r?\n/).pop() || `exit ${result.status}`
+  }
   return fasterWhisperInstalled
 }
 
@@ -684,7 +690,8 @@ switch (command) {
   case "check-stt": {
     const helper = join(SCRIPT_DIR, "voice-stt-faster-whisper.py")
     if (!existsSync(helper) || !fasterWhisperReady()) {
-      console.error("STT faster-whisper: falta el helper o Python con faster-whisper/CTranslate2 compatible. Actualiza ambos archivos y comprueba OPENCODE_VOICE_PYTHON.")
+      const python = pythonCommand()
+      console.error(`STT faster-whisper: no disponible (${existsSync(helper) ? fasterWhisperFailure : "falta el helper"}). Python: ${python.executable}`)
       process.exitCode = 2
     }
     break
