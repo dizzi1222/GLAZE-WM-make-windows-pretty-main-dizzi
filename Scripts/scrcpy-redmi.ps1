@@ -8,17 +8,24 @@
 # Orden de resolucion del serial (igual que scrcpy-android en Linux):
 #   1. Serial cacheado en %LOCALAPPDATA%\scrcpy-redmi\serial
 #   2. Dispositivo del movil ya conectado (IP o nombre mDNS de adb)
-#   3. Cualquier otro dispositivo conectado que no sea un emulador
-#   4. Servicio mDNS de adb (descubre el puerto aleatorio real)
-#   5. 10.0.0.6:5555 (moviles antiguos o adb tcpip)
-#   6. Escaneo del rango 30000-49999 (ultimo recurso)
+#   3. Servicio mDNS de adb (descubre el puerto aleatorio real)
+#   4. 10.0.0.6:5555 (moviles antiguos o adb tcpip)
+#   5. Escaneo del rango 30000-49999 (ultimo recurso)
 #
-# Uso:  scrcpy-redmi.ps1 [opciones de scrcpy...]
-#       $env:PHONE_IP = '10.0.0.7'; scrcpy-redmi.ps1 --no-audio
+# Los ajustes de scrcpy van aqui dentro, no en el acceso directo: algunos
+# lanzadores recortan la linea de comandos a ~260 caracteres y, al cortarla,
+# scrcpy recibe opciones a medias y termina sin abrir ventana.
+#
+# Uso:  scrcpy-redmi.ps1 [teclado|vertical] [opciones extra de scrcpy...]
+#       scrcpy-redmi.ps1 --version
+#       $env:PHONE_IP = '10.0.0.7'; scrcpy-redmi.ps1
 
 param(
+  [Parameter(Position = 0)]
+  [string] $Modo = 'teclado',
+
   [Parameter(ValueFromRemainingArguments = $true)]
-  [string[]] $ScrcpyArgs = @()
+  [string[]] $Extra = @()
 )
 
 $ErrorActionPreference = 'Continue'
@@ -30,12 +37,43 @@ $phoneIp   = if ($env:PHONE_IP) { $env:PHONE_IP } else { '10.0.0.6' }
 $cacheDir  = Join-Path $env:LOCALAPPDATA 'scrcpy-redmi'
 $cacheFile = Join-Path $cacheDir 'serial'
 $logFile   = Join-Path $cacheDir 'launcher.log'
+$sessionLog = Join-Path $cacheDir 'ultima-sesion.log'
+
+$presets = @{
+  'teclado' = @(
+    '--keyboard=uhid', '--mouse=uhid', '--max-size=1920', '--fullscreen',
+    '--render-fit=stretched', '--shortcut-mod=lalt,rctrl', '--audio-buffer=200',
+    '--video-bit-rate=3M', '--max-fps=60'
+  )
+  'vertical' = @(
+    '--keyboard=uhid', '--mouse=uhid', '--max-size=1920', '--fullscreen',
+    '--render-fit=letterbox', '--background-color=000', '--shortcut-mod=lalt,rctrl',
+    '--audio-buffer=200', '--video-bit-rate=3M', '--max-fps=60'
+  )
+}
+
+if ($presets.ContainsKey($Modo)) {
+  $scrcpyArgs = @($presets[$Modo]) + $Extra
+} else {
+  # Llamada antigua sin modo: todo lo recibido son opciones de scrcpy.
+  $scrcpyArgs = @($Modo) + $Extra
+}
 
 New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
 
 function Write-Log([string] $Message) {
   try {
     "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') $Message" | Add-Content -Path $logFile -Encoding UTF8
+  } catch { }
+}
+
+function Show-Alert([string] $Text) {
+  try {
+    Add-Type -AssemblyName System.Windows.Forms
+    [void][System.Windows.Forms.MessageBox]::Show(
+      $Text, 'scrcpy Redmi',
+      [System.Windows.Forms.MessageBoxButtons]::OK,
+      [System.Windows.Forms.MessageBoxIcon]::Warning)
   } catch { }
 }
 
@@ -123,12 +161,12 @@ function Resolve-Serial {
     if (Test-DeviceReady $cached) { return $cached }
   }
 
-  # 2 y 3. Ya conectado (evita coger un emulador tipo MuMu).
+  # 2. Ya conectado (evita coger un emulador tipo MuMu).
   $connected = @(Get-ConnectedSerials)
   $phone = $connected | Where-Object { Test-PhoneSerial $_ } | Select-Object -First 1
   if ($phone) { return $phone }
 
-  # 4. mDNS: adb suele autoconectar en 1-2 s; se le da margen.
+  # 3. mDNS: adb suele autoconectar en 1-2 s; se le da margen.
   for ($i = 0; $i -lt 6; $i++) {
     $service = Get-MdnsService
     if ($service) {
@@ -143,11 +181,11 @@ function Resolve-Serial {
     Start-Sleep -Milliseconds 500
   }
 
-  # 5. Puerto clasico de "adb tcpip 5555".
+  # 4. Puerto clasico de "adb tcpip 5555".
   & $adb connect "$phoneIp`:5555" 2>$null | Out-Null
   if (Test-DeviceReady "$phoneIp`:5555") { return "$phoneIp`:5555" }
 
-  # 6. Escaneo del rango de depuracion inalambrica.
+  # 5. Escaneo del rango de depuracion inalambrica.
   Write-Log "escaneando puertos de $phoneIp"
   $port = Find-OpenPort $phoneIp
   if ($port) {
@@ -162,17 +200,24 @@ $serial = Resolve-Serial
 
 if (-not $serial) {
   Write-Log "no se encontro el movil en $phoneIp"
-  Add-Type -AssemblyName System.Windows.Forms
-  [void][System.Windows.Forms.MessageBox]::Show(
-    "No encuentro el Redmi en $phoneIp.`n`nActiva 'Depuracion inalambrica' en el telefono (misma wifi) y vuelve a intentarlo.",
-    'scrcpy Redmi',
-    [System.Windows.Forms.MessageBoxButtons]::OK,
-    [System.Windows.Forms.MessageBoxIcon]::Warning)
+  Show-Alert "No encuentro el Redmi en $phoneIp.`n`nActiva 'Depuracion inalambrica' en el telefono (misma wifi) y vuelve a intentarlo."
   exit 1
 }
 
 Set-Content -Path $cacheFile -Value $serial -Encoding ASCII
-Write-Log "serial=$serial args=$($ScrcpyArgs -join ' ')"
+Write-Log "modo=$Modo serial=$serial args=$($scrcpyArgs -join ' ')"
 
-& $scrcpy -s $serial @ScrcpyArgs
-exit $LASTEXITCODE
+& $scrcpy -s $serial @scrcpyArgs *> $sessionLog
+$codigo = $LASTEXITCODE
+
+if ($codigo -ne 0) {
+  $detalle = ''
+  try { $detalle = (Get-Content $sessionLog -Raw -Encoding UTF8 -ErrorAction SilentlyContinue) } catch { }
+  if ($detalle) { $detalle = $detalle.Trim() }
+  if (-not $detalle) { $detalle = "scrcpy termino con codigo $codigo." }
+  if ($detalle.Length -gt 1200) { $detalle = $detalle.Substring(0, 1200) + '...' }
+  Write-Log "error $codigo : $detalle"
+  Show-Alert "scrcpy no pudo arrancar (codigo $codigo).`n`n$detalle"
+}
+
+exit $codigo
