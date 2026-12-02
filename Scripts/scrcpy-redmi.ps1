@@ -224,6 +224,16 @@ if (-not $serial) {
 Set-Content -Path $cacheFile -Value $serial -Encoding ASCII
 Write-Log "modo=$Modo serial=$serial args=$($scrcpyArgs -join ' ')"
 
+# El HUD de F1 arranca con Windows, pero si se cerro desde la bandeja lo
+# relanzamos aqui para que F1 funcione siempre que haya un scrcpy abierto.
+$hudScript = Join-Path $env:USERPROFILE 'Tools\AutoHotkey\scrcpy-hud.ahk'
+$ahk = Join-Path $env:USERPROFILE 'Tools\AutoHotkey\AutoHotkey64.exe'
+$hudOn = Get-CimInstance Win32_Process -Filter "Name = 'AutoHotkey64.exe'" -ErrorAction SilentlyContinue |
+  Where-Object { $_.CommandLine -like '*scrcpy-hud.ahk*' }
+if (-not $hudOn -and (Test-Path $ahk) -and (Test-Path $hudScript)) {
+  Start-Process $ahk -ArgumentList "`"$hudScript`"" -WindowStyle Hidden
+}
+
 $outTmp = Join-Path $cacheDir 'ultima-sesion.out'
 $errTmp = Join-Path $cacheDir 'ultima-sesion.err'
 $argList = @('-s', $serial) + $scrcpyArgs

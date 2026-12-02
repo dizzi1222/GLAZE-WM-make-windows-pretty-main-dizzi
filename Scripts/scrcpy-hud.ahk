@@ -1,8 +1,13 @@
 ﻿#Requires AutoHotkey v2.0
 #SingleInstance Force
+; El modo pantalla completa de Xbox "cloquea" la ventana de scrcpy y AHK deja
+; de verla; con esto la sigue encontrando.
+DetectHiddenWindows true
 ; =====================================================================
 ;  HUD de atajos de scrcpy
 ;   F1         muestra / oculta el panel (solo con scrcpy al frente)
+;   Acceso     con --mostrar: abre el panel si scrcpy esta abierto
+;   Bandeja    doble clic o "Mostrar panel"
 ;   Se oculta solo al cambiar de ventana. No roba foco ni recibe clics.
 ;   Salir: icono de la bandeja > Exit
 ;  MOD = Alt izquierdo o Ctrl derecho (--shortcut-mod=lalt,rctrl)
@@ -11,6 +16,7 @@
 SCRCPY := "ahk_exe scrcpy-real.exe"
 hud := 0
 prueba := A_Args.Length && A_Args[1] = "--prueba"
+mostrarAlIniciar := A_Args.Length && A_Args[1] = "--mostrar"
 
 if prueba {
     Mostrar(0, 0, A_ScreenWidth, A_ScreenHeight)
@@ -20,9 +26,22 @@ if prueba {
 
 SetTimer(OcultarSiPierdeFoco, 300)
 
-#HotIf WinActive("ahk_exe scrcpy-real.exe")
+A_TrayMenu.Add("Mostrar panel", MostrarSiScrcpy)
+A_TrayMenu.Default := "Mostrar panel"
+
+if mostrarAlIniciar
+    MostrarSiScrcpy()
+
+#HotIf ScrcpyAlFrente()
 F1:: Alternar()
 #HotIf
+
+; WinActive falla con la ventana cloqueada por el modo Xbox; comparar con la
+; ventana en primer plano si funciona.
+ScrcpyAlFrente() {
+    hwnd := WinExist(SCRCPY)
+    return hwnd && DllCall("GetForegroundWindow", "Ptr") = hwnd
+}
 
 Alternar() {
     global hud
@@ -30,6 +49,24 @@ Alternar() {
         Ocultar()
         return
     }
+    MostrarDesdeScrcpy()
+}
+
+; Desde el acceso directo o la bandeja: si scrcpy no esta, avisa.
+MostrarSiScrcpy(*) {
+    if !WinExist(SCRCPY) {
+        TrayTip("Abre scrcpy primero; luego pulsa F1.", "scrcpy HUD", 1)
+        return
+    }
+    if !WinActive(SCRCPY)
+        WinActivate(SCRCPY)
+    MostrarDesdeScrcpy()
+}
+
+MostrarDesdeScrcpy() {
+    global hud
+    if hud
+        return
     try {
         WinGetPos(&x, &y, &w, &h, SCRCPY)
         Mostrar(x, y, w, h)
@@ -45,7 +82,7 @@ Ocultar() {
 }
 
 OcultarSiPierdeFoco() {
-    if hud && !WinActive(SCRCPY)
+    if hud && !ScrcpyAlFrente()
         Ocultar()
 }
 
