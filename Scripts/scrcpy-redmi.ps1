@@ -9,8 +9,9 @@
 #   1. Serial cacheado en %LOCALAPPDATA%\scrcpy-redmi\serial
 #   2. Dispositivo del movil ya conectado (IP o nombre mDNS de adb)
 #   3. Servicio mDNS de adb (descubre el puerto aleatorio real)
-#   4. 10.0.0.6:5555 (moviles antiguos o adb tcpip)
-#   5. Escaneo del rango 30000-49999 (ultimo recurso)
+#   4. Reinicio del servidor adb (su descubrimiento mDNS se atasca a veces)
+#   5. 10.0.0.6:5555 (moviles antiguos o adb tcpip)
+#   6. Escaneo del rango 30000-49999 (ultimo recurso)
 #
 # Los ajustes de scrcpy van aqui dentro, no en el acceso directo: algunos
 # lanzadores recortan la linea de comandos a ~260 caracteres y, al cortarla,
@@ -153,21 +154,19 @@ function Find-OpenPort([string] $Ip, [int] $From = 30000, [int] $To = 49999) {
   return $null
 }
 
-function Resolve-Serial {
-  # 1. Cache: solo vale si adb lo sigue viendo conectado.
+# Busca el movil sin reiniciar nada: cache, conectado y mDNS.
+function Find-Connected([int] $MdnsTries = 6) {
   if (Test-Path $cacheFile) {
     $cached = (Get-Content $cacheFile -Raw -ErrorAction SilentlyContinue)
     if ($cached) { $cached = $cached.Trim() }
     if (Test-DeviceReady $cached) { return $cached }
   }
 
-  # 2. Ya conectado (evita coger un emulador tipo MuMu).
   $connected = @(Get-ConnectedSerials)
   $phone = $connected | Where-Object { Test-PhoneSerial $_ } | Select-Object -First 1
   if ($phone) { return $phone }
 
-  # 3. mDNS: adb suele autoconectar en 1-2 s; se le da margen.
-  for ($i = 0; $i -lt 6; $i++) {
+  for ($i = 0; $i -lt $MdnsTries; $i++) {
     $service = Get-MdnsService
     if ($service) {
       if (Test-DeviceReady $service.Serial) { return $service.Serial }
@@ -181,11 +180,29 @@ function Resolve-Serial {
     Start-Sleep -Milliseconds 500
   }
 
-  # 4. Puerto clasico de "adb tcpip 5555".
+  return $null
+}
+
+function Resolve-Serial {
+  $serial = Find-Connected
+  if ($serial) { return $serial }
+
+  # El descubrimiento mDNS de adb se atasca (deja de ver el movil aunque este
+  # en la red y con la depuracion activa). Reiniciar el servidor lo recupera.
+  if (-not (Get-Process scrcpy-real -ErrorAction SilentlyContinue)) {
+    Write-Log "sin dispositivo; reinicio el servidor adb"
+    & $adb kill-server 2>$null | Out-Null
+    & $adb start-server 2>$null | Out-Null
+    Start-Sleep -Seconds 2
+    $serial = Find-Connected -MdnsTries 3
+    if ($serial) { return $serial }
+  }
+
+  # Puerto clasico de "adb tcpip 5555".
   & $adb connect "$phoneIp`:5555" 2>$null | Out-Null
   if (Test-DeviceReady "$phoneIp`:5555") { return "$phoneIp`:5555" }
 
-  # 5. Escaneo del rango de depuracion inalambrica.
+  # Escaneo del rango de depuracion inalambrica.
   Write-Log "escaneando puertos de $phoneIp"
   $port = Find-OpenPort $phoneIp
   if ($port) {
@@ -200,24 +217,42 @@ $serial = Resolve-Serial
 
 if (-not $serial) {
   Write-Log "no se encontro el movil en $phoneIp"
-  Show-Alert "No encuentro el Redmi en $phoneIp.`n`nActiva 'Depuracion inalambrica' en el telefono (misma wifi) y vuelve a intentarlo."
+  Show-Alert "No encuentro el Redmi en $phoneIp.`n`nComprueba que la 'Depuracion inalambrica' siga activa y que el movil este en la misma wifi. Si acabas de reiniciar el telefono, activala de nuevo."
   exit 1
 }
 
 Set-Content -Path $cacheFile -Value $serial -Encoding ASCII
 Write-Log "modo=$Modo serial=$serial args=$($scrcpyArgs -join ' ')"
 
-& $scrcpy -s $serial @scrcpyArgs *> $sessionLog
-$codigo = $LASTEXITCODE
+$outTmp = Join-Path $cacheDir 'ultima-sesion.out'
+$errTmp = Join-Path $cacheDir 'ultima-sesion.err'
+$argList = @('-s', $serial) + $scrcpyArgs
+$argList = $argList | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }
 
-if ($codigo -ne 0) {
-  $detalle = ''
-  try { $detalle = (Get-Content $sessionLog -Raw -Encoding UTF8 -ErrorAction SilentlyContinue) } catch { }
-  if ($detalle) { $detalle = $detalle.Trim() }
+$proc = Start-Process -FilePath $scrcpy -ArgumentList $argList -NoNewWindow -Wait -PassThru `
+  -RedirectStandardOutput $outTmp -RedirectStandardError $errTmp
+$codigo = $proc.ExitCode
+
+$detalle = ''
+foreach ($f in @($outTmp, $errTmp)) {
+  if (Test-Path $f) {
+    $texto = Get-Content $f -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
+    if ($texto) { $detalle += $texto + "`n" }
+  }
+}
+$detalle = $detalle.Trim()
+Set-Content -Path $sessionLog -Value $detalle -Encoding UTF8 -ErrorAction SilentlyContinue
+
+# Solo avisar si scrcpy no llego a mostrar video. Un cierre anormal despues de
+# estar funcionando (codigo -1, desconexion del movil...) no es "no arranca".
+$mostroVideo = $detalle -match '(?m)^INFO: (Renderer|Texture)'
+if ($codigo -ne 0 -and -not $mostroVideo) {
   if (-not $detalle) { $detalle = "scrcpy termino con codigo $codigo." }
-  if ($detalle.Length -gt 1200) { $detalle = $detalle.Substring(0, 1200) + '...' }
+  if ($detalle.Length -gt 1200) { $detalle = '...' + $detalle.Substring($detalle.Length - 1200) }
   Write-Log "error $codigo : $detalle"
   Show-Alert "scrcpy no pudo arrancar (codigo $codigo).`n`n$detalle"
+} elseif ($codigo -ne 0) {
+  Write-Log "sesion terminada con codigo $codigo despues de mostrar video"
 }
 
 exit $codigo
