@@ -1,5 +1,8 @@
 # Kimtigo (btrfs) en Windows con WSL2
 
+> **2026-12-07 — OBSOLETO:** WSL fue desinstalado. Ahora se usa **WinBtrfs** con Secure Boot activado (MOK enrolado).
+> Ver [`BTRFS-WINDOWS-FIX.md`](./BTRFS-WINDOWS-FIX.md). El Kimtigo se monta como **E: ("Marian")**.
+
 Monta el SSD Kimtigo al iniciar sesión, sin WinBtrfs y sin desactivar Secure Boot.
 
 ## Requisitos
