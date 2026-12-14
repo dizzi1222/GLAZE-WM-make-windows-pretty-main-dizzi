@@ -131,6 +131,16 @@
         "url": "https://mcp.twilio.com/docs",
         "disabled": false
       },
+      "supabase": {
+        "type": "remote",
+        "url": "https://mcp.supabase.com/mcp",
+        "disabled": false
+      },
+      "render": {
+        "type": "remote",
+        "url": "https://mcp.render.com/mcp",
+        "disabled": false
+      },
       "swissdevjobs": {
         "type": "local",
         "command": [
