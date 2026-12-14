@@ -53,7 +53,6 @@ const DEFAULT_VOICE_PREFERENCES: IVoicePreferences = {
     codex: { provider: "codex-app-server", model: "gpt-5.6-luna", variant: "max" },
     claude: { provider: "claude-agent-acp", model: "sonnet", variant: "low" },
   },
-<<<<<<< HEAD:opencode/plugins/voice/tui.tsx
   stt: { provider: process.env.PREFIX?.includes("com.termux") ? "gemini" : "faster-whisper", model: process.env.PREFIX?.includes("com.termux") ? "gemini-2.5-flash" : "small", language: "es" },
   tts: { engine: "auto", voices: {}, language: "es", speed: "0.95", readAloud: false },
 }
